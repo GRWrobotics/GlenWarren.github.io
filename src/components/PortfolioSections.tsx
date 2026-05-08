@@ -47,7 +47,7 @@ export default function PortfolioSections({
       >
         <div className="section-heading">
           <p className="section-kicker">Personal projects</p>
-          <h2 id="projects-title">Rotating displays from the flight path</h2>
+          <h2 id="projects-title">Surface displays from the orbital loop</h2>
         </div>
         <div className="project-grid">
           {projects.map((project) => (
