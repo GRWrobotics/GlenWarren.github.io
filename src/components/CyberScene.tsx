@@ -1,5 +1,5 @@
 import { Canvas, useFrame, useThree } from "@react-three/fiber";
-import { memo, useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import WorldDisplay from "./scene/WorldDisplay";
 import {
   AdditiveBlending,
@@ -7,7 +7,9 @@ import {
   Group,
   MathUtils,
   Matrix4,
+  Mesh,
   Quaternion,
+  Raycaster,
   Vector3,
 } from "three";
 
@@ -29,6 +31,11 @@ const playMoveSpeed = 2.8;
 const lookSensitivity = 0.0022;
 const maxPitch = MathUtils.degToRad(80);
 const exitTransitionDuration = 1.35;
+const projectileSpeed = 2;
+const projectileLifetime = 1.6;
+const projectileSpawnDistance = 0.34;
+const projectileRadius = 0.045;
+const explosionLifetime = 0.34;
 const surfaceUp = new Vector3(0, 1, 0);
 const fallbackForward = new Vector3(0, 0, 1);
 const tmpVector = new Vector3();
@@ -71,6 +78,19 @@ type ExitTransitionState = {
   fromUp: Vector3;
   startTime: number;
   targetAngle: number;
+};
+type Projectile = {
+  age: number;
+  id: number;
+  position: Vector3;
+  velocity: Vector3;
+};
+type Explosion = {
+  age: number;
+  color: string;
+  id: number;
+  position: Vector3;
+  radius: number;
 };
 
 const movementKeys: InputCode[] = [
@@ -145,6 +165,18 @@ function clampPitch(value: number) {
 
 function easeInOutCubic(value: number) {
   return value < 0.5 ? 4 * value * value * value : 1 - Math.pow(-2 * value + 2, 3) / 2;
+}
+
+function getImpactColor(object: Mesh) {
+  const materials = Array.isArray(object.material) ? object.material : [object.material];
+
+  for (const material of materials) {
+    if (material && "color" in material && material.color instanceof Color) {
+      return `#${material.color.getHexString()}`;
+    }
+  }
+
+  return "#ffd166";
 }
 
 function getTrackCameraState(angle: number): TrackCameraState {
@@ -310,7 +342,7 @@ function PlayModeController({
   active: boolean;
   onExit: () => void;
 }) {
-  const { camera, gl } = useThree();
+  const { camera, gl, scene } = useThree();
   const inputRef = useRef<InputState>({
     KeyW: false,
     KeyA: false,
@@ -325,6 +357,10 @@ function PlayModeController({
   const yawRef = useRef(0);
   const pitchRef = useRef(0);
   const lockAcquiredRef = useRef(false);
+  const raycasterRef = useRef(new Raycaster());
+  const nextEffectIdRef = useRef(0);
+  const [projectiles, setProjectiles] = useState<Projectile[]>([]);
+  const [explosions, setExplosions] = useState<Explosion[]>([]);
 
   useEffect(() => {
     if (!active) {
@@ -339,6 +375,8 @@ function PlayModeController({
         ArrowRight: false,
       };
       lockAcquiredRef.current = false;
+      setProjectiles([]);
+      setExplosions([]);
       return;
     }
 
@@ -388,6 +426,27 @@ function PlayModeController({
       pitchRef.current = clampPitch(pitchRef.current + event.movementY * lookSensitivity);
     };
 
+    const handleMouseDown = (event: MouseEvent) => {
+      if (event.button !== 0 || !active || document.pointerLockElement !== canvas) {
+        return;
+      }
+
+      const direction = camera.getWorldDirection(new Vector3()).normalize();
+      const spawnPosition = camera.position
+        .clone()
+        .add(direction.clone().multiplyScalar(projectileSpawnDistance));
+
+      setProjectiles((current) => [
+        ...current,
+        {
+          age: 0,
+          id: nextEffectIdRef.current++,
+          position: spawnPosition,
+          velocity: direction.multiplyScalar(projectileSpeed),
+        },
+      ]);
+    };
+
     const handleKeyDown = (event: KeyboardEvent) => {
       if (!active || !movementKeys.includes(event.code as InputCode)) {
         return;
@@ -415,6 +474,7 @@ function PlayModeController({
     document.addEventListener("pointerlockchange", handlePointerLockChange);
     document.addEventListener("pointerlockerror", handlePointerLockError);
     window.addEventListener("mousemove", handleMouseMove);
+    window.addEventListener("mousedown", handleMouseDown);
     window.addEventListener("keydown", handleKeyDown, { passive: false });
     window.addEventListener("keyup", handleKeyUp, { passive: false });
     window.addEventListener("blur", resetMovement);
@@ -423,11 +483,12 @@ function PlayModeController({
       document.removeEventListener("pointerlockchange", handlePointerLockChange);
       document.removeEventListener("pointerlockerror", handlePointerLockError);
       window.removeEventListener("mousemove", handleMouseMove);
+      window.removeEventListener("mousedown", handleMouseDown);
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
       window.removeEventListener("blur", resetMovement);
     };
-  }, [active, gl, onExit]);
+  }, [active, camera, gl, onExit]);
 
   useFrame((_, delta) => {
     if (!active) {
@@ -484,9 +545,134 @@ function PlayModeController({
     camera.up.copy(surfaceNormalRef.current);
     camera.position.copy(cameraPosition);
     camera.lookAt(tmpVector.copy(cameraPosition).add(lookDirection));
+
+    const newExplosions: Explosion[] = [];
+
+    if (projectiles.length > 0) {
+      const raycaster = raycasterRef.current;
+      const nextProjectiles: Projectile[] = [];
+
+      for (const projectile of projectiles) {
+        const start = projectile.position;
+        const end = projectile.position
+          .clone()
+          .add(projectile.velocity.clone().multiplyScalar(delta));
+        const segment = end.clone().sub(start);
+        const distance = segment.length();
+        let impactPoint: Vector3 | null = null;
+        let impactColor = "#ffd166";
+
+        if (distance > 0) {
+          raycaster.set(start, segment.normalize());
+          raycaster.far = distance + projectileRadius;
+
+          const hit = raycaster
+            .intersectObjects(scene.children, true)
+            .find((intersection) => !intersection.object.userData.playModeEffect);
+
+          if (hit) {
+            impactPoint = hit.point.clone();
+            impactColor =
+              hit.object instanceof Mesh ? getImpactColor(hit.object) : impactColor;
+          }
+        }
+
+        if (impactPoint) {
+          newExplosions.push({
+            age: 0,
+            color: impactColor,
+            id: nextEffectIdRef.current++,
+            position: impactPoint,
+            radius: 0.16,
+          });
+          continue;
+        }
+
+        const age = projectile.age + delta;
+        if (age >= projectileLifetime) {
+          newExplosions.push({
+            age: 0,
+            color: "#ffd166",
+            id: nextEffectIdRef.current++,
+            position: end,
+            radius: 0.14,
+          });
+          continue;
+        }
+
+        nextProjectiles.push({
+          ...projectile,
+          age,
+          position: end,
+        });
+      }
+
+      setProjectiles(nextProjectiles);
+    }
+
+    if (explosions.length > 0) {
+      const nextExplosions = explosions.flatMap<Explosion>((explosion) => {
+        const age = explosion.age + delta;
+        if (age >= explosionLifetime) {
+          return [];
+        }
+
+        return [{ ...explosion, age }];
+      });
+
+      setExplosions([...nextExplosions, ...newExplosions]);
+    } else if (newExplosions.length > 0) {
+      setExplosions(newExplosions);
+    }
   });
 
-  return null;
+  return (
+    <group>
+      {projectiles.map((projectile) => (
+        <mesh
+          key={projectile.id}
+          position={projectile.position}
+          userData={{ playModeEffect: true }}
+        >
+          <sphereGeometry args={[projectileRadius, 10, 10]} />
+          <meshBasicMaterial color="#ffd166" toneMapped={false} />
+        </mesh>
+      ))}
+      {explosions.map((explosion) => {
+        const progress = explosion.age / explosionLifetime;
+        const scale = 1 + progress * 3.2;
+        const opacity = 1 - progress;
+
+        return (
+          <group
+            key={explosion.id}
+            position={explosion.position}
+            scale={[scale, scale, scale]}
+            userData={{ playModeEffect: true }}
+          >
+            <mesh userData={{ playModeEffect: true }}>
+              <sphereGeometry args={[explosion.radius, 14, 14]} />
+              <meshBasicMaterial
+                color={explosion.color}
+                toneMapped={false}
+                transparent
+                opacity={opacity * 0.45}
+              />
+            </mesh>
+            <mesh userData={{ playModeEffect: true }}>
+              <torusGeometry args={[explosion.radius * 1.4, explosion.radius * 0.18, 10, 24]} />
+              <meshBasicMaterial
+                color={explosion.color}
+                toneMapped={false}
+                transparent
+                opacity={opacity}
+              />
+            </mesh>
+          </group>
+        );
+      })}
+    </group>
+  );
 }
 
 function CyberPlanet({ reducedMotion }: { reducedMotion: boolean }) {
@@ -716,6 +902,13 @@ export default function CyberScene({
           onPlayModeExit={onPlayModeExit}
         />
       </Canvas>
+      {playModeActive ? (
+        <div className="play-reticle" aria-hidden="true">
+          <span className="play-reticle-line play-reticle-line-horizontal" />
+          <span className="play-reticle-line play-reticle-line-vertical" />
+          <span className="play-reticle-dot" />
+        </div>
+      ) : null}
     </div>
   );
 }

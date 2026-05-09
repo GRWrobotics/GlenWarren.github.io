@@ -61,7 +61,7 @@ export default function PortfolioSections({
 
       {playModeActive ? (
         <div className="play-hud" role="status" aria-live="polite">
-          <p>Play mode active. Press Esc to release the cursor.</p>
+          <p>Play mode active. Click to fire and press Esc to release the cursor.</p>
           <button type="button" onClick={onExitPlayMode}>
             Exit Play Mode
           </button>
