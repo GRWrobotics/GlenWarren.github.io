@@ -128,10 +128,10 @@ function orientationFromSurface(lat: number, lon: number) {
 function orientationFromEquator(angle: number) {
   const normal = new Vector3(Math.cos(angle), 0, Math.sin(angle)).normalize();
   const tangent = new Vector3(-Math.sin(angle), 0, Math.cos(angle)).normalize();
-  const crossTrack = normal.clone().cross(tangent).normalize();
+  const crossTrack = tangent.clone().cross(normal).normalize();
 
   return new Quaternion().setFromRotationMatrix(
-    new Matrix4().makeBasis(crossTrack, normal, tangent),
+    new Matrix4().makeBasis(crossTrack, normal, tangent.clone().negate()),
   );
 }
 
