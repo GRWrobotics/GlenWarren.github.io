@@ -4,10 +4,18 @@ import { experience, profileLinks, projects, skills } from "../data/portfolio";
 
 type PortfolioSectionsProps = {
   introComplete: boolean;
+  playModeActive: boolean;
+  playModeEnabled: boolean;
+  onEnterPlayMode: () => void;
+  onExitPlayMode: () => void;
 };
 
 export default function PortfolioSections({
   introComplete,
+  playModeActive,
+  playModeEnabled,
+  onEnterPlayMode,
+  onExitPlayMode,
 }: PortfolioSectionsProps) {
   return (
     <main
@@ -33,12 +41,32 @@ export default function PortfolioSections({
             Software builder focused on immersive interfaces, simulations, and
             project systems that turn complicated ideas into crisp experiences.
           </p>
-          <a className="scroll-cue" href="#projects">
-            <ArrowDown size={18} aria-hidden="true" />
-            Explore work
-          </a>
+          <div className="hero-actions">
+            {playModeEnabled ? (
+              <button
+                className="play-mode-button"
+                type="button"
+                onClick={playModeActive ? onExitPlayMode : onEnterPlayMode}
+              >
+                {playModeActive ? "Exit Play Mode" : "Enter Play Mode"}
+              </button>
+            ) : null}
+            <a className="scroll-cue" href="#projects">
+              <ArrowDown size={18} aria-hidden="true" />
+              Explore work
+            </a>
+          </div>
         </div>
       </section>
+
+      {playModeActive ? (
+        <div className="play-hud" role="status" aria-live="polite">
+          <p>Play mode active. Click to fire and press Esc to release the cursor.</p>
+          <button type="button" onClick={onExitPlayMode}>
+            Exit Play Mode
+          </button>
+        </div>
+      ) : null}
 
       <section
         className="content-band"

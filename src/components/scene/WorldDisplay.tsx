@@ -81,11 +81,7 @@ export default function WorldDisplay({
         </mesh>
 
         <mesh position={[0, 0.58, 0.021]}>
-          {displayTexture ? (
-            <planeGeometry args={[1.46, 0.68]} />
-          ) : (
-            <planeGeometry args={[1.46, 0.68]} />
-          )}
+          <planeGeometry args={[1.46, 0.68]} />
           <meshBasicMaterial
             color={displayTexture ? "#ffffff" : resolvedOptions.accent}
             map={displayTexture ?? undefined}
